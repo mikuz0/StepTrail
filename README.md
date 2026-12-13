@@ -126,12 +126,41 @@ com.pandakind.steptrail
 - Вторичный цвет: графит `#263238`
 - Поддержка тёмной темы и динамических цветов (Android 12+)
 
+## 🧪 Тестирование
+
+Проект включает **79 unit-тестов** и **instrumented-тесты** для UI:
+
+| Слой | Фреймворк | Кол-во тестов |
+|------|-----------|---------------|
+| Util (Haversine, Speed, Converters) | JUnit 4 + mockk | 33 |
+| Data Layer (Repository, DAO) | JUnit 4 + mockk + turbine | 16 |
+| Business Logic (TrackingController) | JUnit 4 + mockk | 24 |
+| ViewModel (WalkDetail) | JUnit 4 + mockk | 5 |
+| Compose UI (Main, Journal, Detail) | UI Testing | 25 |
+
+### Запуск тестов
+```bash
+# Unit tests (быстро, без устройства):
+./gradlew :app:testDebugUnitTest
+
+# Instrumented tests (требуют device/emulator):
+./gradlew :app:connectedDebugAndroidTest
+```
+
+### Покрытие
+- ✅ Чистая бизнес-логика (TrackingController, LocationUtils, Converters)
+- ✅ Repository с моками DAO
+- ✅ ViewModel с моками UseCases
+- ✅ Compose UI статические тесты
+- ✅ Room in-memory database (DAO)
+- ⏳ Foreground Service (сложно тестировать изолированно)
+- ⏳ Navigation Compose (следующий шаг)
+
 ## ⚠️ Известные ограничения
 
 1. **Максимум 10 прогулок** — при превышении самая старая удаляется автоматически
 2. **Расчёт макс. скорости** — в текущей реализации не обновляется во время трекинга
 3. **Нет офлайн-режима** — требуется подключение к Google Play Services
-4. **Отсутствие тестов** — unit и instrumented тесты ещё не написаны
 
 ## 📄 Лицензия
 

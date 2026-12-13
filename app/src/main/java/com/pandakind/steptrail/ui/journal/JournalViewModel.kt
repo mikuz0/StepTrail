@@ -21,7 +21,7 @@ class JournalViewModel @Inject constructor(
     val walks: StateFlow<List<Walk>> = getWalksUseCase.execute()
         .stateIn(
             scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(5000),
+            started = SharingStarted.Eagerly,
             initialValue = emptyList()
         )
 }
