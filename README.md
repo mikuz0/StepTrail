@@ -128,15 +128,18 @@ com.pandakind.steptrail
 
 ## 🧪 Тестирование
 
-Проект включает **79 unit-тестов** и **instrumented-тесты** для UI:
+Проект включает **100 unit-тестов** и **40 instrumented-тестов** (всего 140):
 
 | Слой | Фреймворк | Кол-во тестов |
 |------|-----------|---------------|
-| Util (Haversine, Speed, Converters) | JUnit 4 + mockk | 33 |
-| Data Layer (Repository, DAO) | JUnit 4 + mockk + turbine | 16 |
+| Util (Haversine, Speed, Converters) | JUnit 4 | 21 |
+| Domain UseCases | JUnit 4 + mockk + turbine | 11 |
+| Data Layer (Repository) | JUnit 4 + mockk + turbine | 16 |
 | Business Logic (TrackingController) | JUnit 4 + mockk | 24 |
-| ViewModel (WalkDetail) | JUnit 4 + mockk | 5 |
+| UI State (MainUiState) | JUnit 4 | 4 |
+| ViewModel (Main, Detail, Journal) | JUnit 4 + mockk | 12 |
 | Compose UI (Main, Journal, Detail) | UI Testing | 25 |
+| Room DAO (in-memory) | JUnit 4 + Room Testing | 16 |
 
 ### Запуск тестов
 ```bash
@@ -150,6 +153,7 @@ com.pandakind.steptrail
 ### Покрытие
 - ✅ Чистая бизнес-логика (TrackingController, LocationUtils, Converters)
 - ✅ Repository с моками DAO
+- ✅ Use Cases (полное покрытие)
 - ✅ ViewModel с моками UseCases
 - ✅ Compose UI статические тесты
 - ✅ Room in-memory database (DAO)
