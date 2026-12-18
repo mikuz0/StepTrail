@@ -22,7 +22,11 @@ import java.util.Date
 
 /**
  * Обёртка над FusedLocationProviderClient для получения GPS-координат.
- * Фильтрует точки с низкой точностью и неподвижного пользователя.
+ * 
+ * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ:
+ * - ВСЕ локации эмитируются в _locationFlow для UI (даже с accuracy > 100m)
+ * - Это позволяет UI показывать статус GPS независимо от фильтрации
+ * - Фильтр accuracy применяется ТОЛЬКО для сохранения в БД (_trackPointFlow)
  */
 class LocationTracker(
     private val context: Context
@@ -59,7 +63,7 @@ class LocationTracker(
 
     private companion object {
         const val TAG = "StepTrailGPS"
-        // Порог фильтрации accuracy (в метрах)
+        // Порог фильтрации accuracy для сохранения в БД (в метрах)
         const val ACCURACY_THRESHOLD_M = 100f
         // Минимальное расстояние для эмита точки (в метрах)
         const val MIN_DISTANCE_M = 0.3
@@ -130,7 +134,10 @@ class LocationTracker(
 
     /**
      * Обрабатывает полученную точку геолокации.
-     * Фильтрует по точности и минимальному расстоянию.
+     * 
+     * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ:
+     * - ВСЕ локации эмитируются в _locationFlow для UI, независимо от accuracy
+     * - Фильтр accuracy применяется ТОЛЬКО для сохранения в БД (_trackPointFlow)
      */
     private fun processLocation(location: Location) {
         Log.d(
@@ -139,16 +146,17 @@ class LocationTracker(
                     "speed=${location.speed}, acc=${location.accuracy}"
         )
 
-        // Фильтр по точности: отбрасываем точки с accuracy > 100 м
-        if (location.accuracy > ACCURACY_THRESHOLD_M) {
-            Log.d(TAG, "Skipping: accuracy=${location.accuracy} > $ACCURACY_THRESHOLD_M")
-            return
-        }
-
-        // ⬇️ ДОБАВИТЬ ЭТУ СТРОКУ
+        // ⚠️ ВСЕГДА эмитируем Location в UI, независимо от accuracy
+        // Это позволяет UI показывать статус GPS даже при плохой точности
         _locationFlow.tryEmit(location)
 
         lastLocation = location
+
+        // Фильтр по точности: для сохранения в БД используем accuracy <= 100m
+        if (location.accuracy > ACCURACY_THRESHOLD_M) {
+            Log.d(TAG, "Skipping trackPoint save: accuracy=${location.accuracy} > $ACCURACY_THRESHOLD_M")
+            return
+        }
 
         // Вычисляем расстояние от последней точки
         val distanceMeters = lastTrackPoint?.let { tp ->
@@ -158,26 +166,56 @@ class LocationTracker(
             )
         } ?: 0.0
 
-        // Создаём точку трека
+        // ⚠️ Рассчитываем скорость из расстояния, если location.speed == 0
+        // (Location.getSpeed() часто возвращает 0 для NETWORK_PROVIDER)
+        val calculatedSpeed = calculateSpeedFromLastPoint(location)
+
+        // Создаём точку трека с корректной скоростью
         val trackPoint = TrackPoint(
             walkId = 0L, // будет установлено сервисом
             latitude = location.latitude,
             longitude = location.longitude,
             accuracy = location.accuracy,
             timestamp = Date(),
-            speed = location.speed
+            speed = calculatedSpeed // используем рассчитанную скорость
         )
 
-        // lastTrackPoint обновляем ВСЕГДА после прохождения фильтра accuracy,
-        // чтобы трек не "залипал" при медленной ходьбе
+        // lastTrackPoint обновляем ТОЛЬКО для точек с accuracy <= 100m
         lastTrackPoint = trackPoint
 
         // Эмитим точку если distanceMeters >= 0.3 м
         if (distanceMeters >= MIN_DISTANCE_M) {
-            Log.d(TAG, "Emitting trackPoint: distance=$distanceMeters")
+            Log.d(TAG, "Emitting trackPoint: distance=$distanceMeters, speed=$calculatedSpeed")
             _trackPointFlow.tryEmit(trackPoint)
         } else {
             Log.d(TAG, "Skipping: distance=$distanceMeters < $MIN_DISTANCE_M")
         }
+    }
+
+    /**
+     * Рассчитывает скорость из расстояния и времени между точками.
+     * Используется, когда Location.getSpeed() возвращает 0.
+     */
+    private fun calculateSpeedFromLastPoint(location: Location): Float {
+        val lastTp = lastTrackPoint ?: return location.speed
+        
+        // Если location.speed > 0, используем его
+        if (location.speed > 0f) {
+            return location.speed
+        }
+        
+        // Иначе вычисляем скорость из расстояния и времени
+        val timeDeltaSeconds = (location.time - lastTp.timestamp.time) / 1000.0
+        if (timeDeltaSeconds <= 0) {
+            return 0f
+        }
+        
+        val distance = haversineDistance(
+            lastTp.latitude, lastTp.longitude,
+            location.latitude, location.longitude
+        )
+        
+        // distance (meters) / time (seconds) = speed (m/s)
+        return (distance / timeDeltaSeconds).toFloat()
     }
 }

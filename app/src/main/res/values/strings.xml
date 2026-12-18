@@ -9,6 +9,7 @@
     <string name="duration">Длительность</string>
     <string name="gps_no_permission">Нет разрешения на геолокацию</string>
     <string name="gps_searching">Поиск сигнала GPS…</string>
+    <string name="gps_weak_signal">GPS данные получены (низкая точность)</string>
     <string name="gps_active">GPS активен</string>
     <string name="notification_title">StepTrail записывает прогулку</string>
     <string name="notification_text">Отслеживание в реальном времени</string>

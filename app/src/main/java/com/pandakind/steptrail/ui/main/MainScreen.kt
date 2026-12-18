@@ -46,7 +46,9 @@ fun MainScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         permissionRequested = true
-        // Разрешения получены (фоновое опционально)
+        // ⚠️ Передаём результат проверки разрешений в ViewModel
+        val hasFineLocation = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
+        viewModel.onPermissionsChecked(hasFineLocation)
     }
 
     // Динамически проверяем разрешения при каждом перерисовке
@@ -63,6 +65,8 @@ fun MainScreen(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
+        // ⚠️ При первом открытии экрана проверяем разрешения
+        viewModel.onPermissionsChecked(hasPermission)
     }
 
     LaunchedEffect(hasPermission, permissionRequested) {
@@ -135,6 +139,10 @@ fun MainScreen(
 
 /**
  * Индикатор статуса GPS.
+ * 
+ * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ:
+ * - WEAK_SIGNAL показывает что сырые GPS данные получены, но точность низкая
+ * - Это НЕ "Поиск сигнала GPS", а "GPS данные есть, но неточные"
  */
 @Composable
 private fun GpsStatusIndicator(status: GpsStatus) {
@@ -148,6 +156,11 @@ private fun GpsStatusIndicator(status: GpsStatus) {
             stringResource(R.string.gps_searching),
             Orange,
             Icons.Default.Refresh
+        )
+        GpsStatus.WEAK_SIGNAL -> Triple(
+            stringResource(R.string.gps_weak_signal),
+            Yellow,
+            Icons.Default.LocationOn
         )
         GpsStatus.ACTIVE -> Triple(
             stringResource(R.string.gps_active),

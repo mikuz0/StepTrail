@@ -65,7 +65,7 @@ class WalkTrackingService : Service() {
             }
             ACTION_STOP -> {
                 stopTracking()
-                stopSelf()
+                // ⚠️ НЕ вызываем stopSelf() здесь — stopTracking() сделает это после завершения DB операций
             }
         }
         return START_NOT_STICKY
@@ -80,14 +80,14 @@ class WalkTrackingService : Service() {
 
     /**
      * Запускает трекинг: foreground notification + GPS updates.
+     * Порядок важен: сначала подписка, потом запрос обновлений.
      */
     private fun startTracking() {
         createNotificationChannel()
         val notification = buildNotification()
         startForeground(NOTIFICATION_ID, notification)
 
-        locationTracker.requestLocationUpdates()
-
+        // ⚠️ Сначала подписываемся на trackPointFlow, потом запрашиваем обновления
         trackingJob = serviceScope.launch {
             locationTracker.trackPointFlow.collect { trackPoint ->
                 // Обновляем максимальную скорость
@@ -100,20 +100,39 @@ class WalkTrackingService : Service() {
                 repository.saveTrackPoint(tp)
             }
         }
+
+        // Теперь, когда коллектор подписан, запрашиваем GPS-обновления
+        locationTracker.requestLocationUpdates()
     }
 
     /**
      * Останавливает трекинг.
+     * ⚠️ Ждёт завершения сохранения данных перед остановкой сервиса.
      */
     private fun stopTracking() {
         trackingJob?.cancel()
         locationTracker.removeLocationUpdates()
+        
+        // ⚠️ Сохраняем данные И ТОЛЬКО ПОСЛЕ ЭТОГО останавливаем сервис
         serviceScope.launch {
-            repository.updateMaxSpeed(currentWalkId, maxSpeedMps)
-            repository.stopWalk(currentWalkId)
+            try {
+                repository.updateMaxSpeed(currentWalkId, maxSpeedMps)
+                repository.stopWalk(currentWalkId)
+                
+                // ⚠️ stopForeground и stopSelf должны вызываться на Main thread
+                withContext(Dispatchers.Main) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            } catch (e: Exception) {
+                android.util.Log.e("StepTrailService", "Error stopping walk", e)
+                // В случае ошибки всё равно останавливаем сервис
+                withContext(Dispatchers.Main) {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
         }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     /**

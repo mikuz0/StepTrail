@@ -82,4 +82,20 @@ class MainUiStateTest {
         assertEquals(1L, onlyDistance.walkId)
         assertEquals(0.5, onlyDistance.distanceKm, 0.001)
     }
+
+    @Test
+    fun `gpsStatus_hasWeakSignalOption`() {
+        // Проверяем что WEAK_SIGNAL существует и используется
+        val state = MainUiState(gpsStatus = GpsStatus.WEAK_SIGNAL)
+        assertEquals(GpsStatus.WEAK_SIGNAL, state.gpsStatus)
+    }
+
+    @Test
+    fun `allGpsStatusValues_exist`() {
+        // Проверяем что все значения GpsStatus существуют
+        assertSame(GpsStatus.NO_PERMISSION, GpsStatus.values()[0])
+        assertSame(GpsStatus.SEARCHING, GpsStatus.values()[1])
+        assertSame(GpsStatus.WEAK_SIGNAL, GpsStatus.values()[2])
+        assertSame(GpsStatus.ACTIVE, GpsStatus.values()[3])
+    }
 }

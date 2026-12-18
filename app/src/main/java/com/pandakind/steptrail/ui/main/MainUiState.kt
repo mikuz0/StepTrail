@@ -15,9 +15,15 @@ data class MainUiState(
 
 /**
  * Статус GPS-сигнала.
+ * 
+ * NO_PERMISSION — разрешение не дано
+ * SEARCHING — нет никаких данных от GPS
+ * WEAK_SIGNAL — сырые данные получены, но точность низкая (accuracy > 100m)
+ * ACTIVE — точность достаточна (accuracy <= 100m)
  */
 enum class GpsStatus {
     NO_PERMISSION,
     SEARCHING,
+    WEAK_SIGNAL,
     ACTIVE
 }
