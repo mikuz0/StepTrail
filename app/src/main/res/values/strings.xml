@@ -8,11 +8,14 @@
     <string name="distance">Дистанция</string>
     <string name="duration">Длительность</string>
     <string name="gps_no_permission">Нет разрешения на геолокацию</string>
+    <string name="gps_gps_off">Геолокация выключена в системе</string>
     <string name="gps_searching">Поиск сигнала GPS…</string>
     <string name="gps_weak_signal">GPS данные получены (низкая точность)</string>
     <string name="gps_active">GPS активен</string>
+    <string name="gps_stale">Сигнал потерян (обновлено %d с назад)</string>
     <string name="notification_title">StepTrail записывает прогулку</string>
     <string name="notification_text">Отслеживание в реальном времени</string>
+    <string name="notification_text_accuracy">%1$s · точность ±%2$d м</string>
     <string name="journal_empty">Пока нет прогулок.\nНажмите Старт на главном экране</string>
     <string name="journal_date">Дата</string>
     <string name="journal_duration">Длительность</string>
@@ -25,4 +28,11 @@
     <string name="permission_rationale">Для отслеживания прогулок приложению требуется доступ к геолокации</string>
     <string name="stat_meters">м</string>
     <string name="stat_seconds">с</string>
+    <!-- Новые строки для расширенной индикации GPS -->
+    <string name="gps_accuracy">Точность: ±%d м</string>
+    <string name="gps_fix_age">Обновлено %d с назад</string>
+    <string name="gps_provider">Провайдер: %s</string>
+    <string name="gps_mock_warning">Внимание: макетные координаты</string>
+    <string name="gps_point_counters">Записано %d точек · в расчёте %d · не в расчёте %d</string>
+    <string name="gps_open_settings">Открыть настройки</string>
 </resources>

@@ -26,8 +26,8 @@
           ┌──────────────────┼──────────────────┐
           │                  │                  │
 ┌─────────▼──────────┐ ┌────▼──────┐ ┌─────────▼──────────┐
-│  TrackingController│ │ Use Cases │ │  Domain Repository │
-│  (Business Logic)  │ │           │ │  Interfaces        │
+│  MainViewModel     │ │ Use Cases │ │  Domain Repository │
+│  (UI Logic)        │ │           │ │  Interfaces        │
 └─────────┬──────────┘ └────┬──────┘ └─────────┬──────────┘
           │                  │                  │
           └──────────────────┼──────────────────┘
@@ -43,6 +43,7 @@
 │                               │                              │
 │                    ┌──────────▼──────────┐                   │
 │                    │  Converters & DAO   │                   │
+│                    │  PointQualityConv.  │                   │
 │                    └─────────────────────┘                   │
 └──────────────────────────────────────────────────────────────┘
                              │
@@ -51,6 +52,7 @@
 │  ┌─────────────────────────────────────────────────────┐    │
 │  │           WalkTrackingService (Foreground)           │    │
 │  │  - GPS Tracking  - Notification - DB Updates         │    │
+│  │  - Finalization  - Flush before stop                 │    │
 │  └─────────────────────────────────────────────────────┘    │
 └──────────────────────────────────────────────────────────────┘
 ```
@@ -64,23 +66,23 @@ User нажимает "Начать отслеживание"
     ↓
 MainViewModel.toggleTracking()
     ↓
-TrackingController.startTracking()
-    ↓
 StartWalkUseCase.execute()
     ↓
 WalkRepositoryImpl.startWalk()
     ↓
 [Проверка: есть ли активная прогулка?]
-    ├─ Нет → создать новую CurrentWalk
-    └─ Да → stopWalk() → создать новую CurrentWalk
+    ├─ Нет → создать новую WalkEntity
+    └─ Да → updateWalk(isCompleted=1) → создать новую
     ↓
 WalkDao.insert() → Table: walks
     ↓
-MainViewModel.startService()
+MainViewModel.startTrackingService()
     ↓
 WalkTrackingService.onCreate()
     ↓
-LocationTracker.startTracking()
+Service запускает trackingJob (collect trackPointFlow)
+    ↓
+yield() → LocationTracker.requestLocationUpdates()
     ↓
 Service переходит в Foreground режим
     ↓
@@ -92,26 +94,29 @@ Service переходит в Foreground режим
 ```
 LocationTracker получает update от GPS
     ↓
-[Валидация: accuracy <= 100m?]
-    ├─ Нет → игнорировать
-    └─ Да → продолжить
+[Сортировка по возрастанию времени]
     ↓
-TrackingController.processLocationUpdate(location)
+PointQualityClassifier.classify(location, lastUsedPoint)
     ↓
-[Расчет: haversineDistance от последней точки]
+[Определяет: quality, reasons, usedForDistance, speed]
     ↓
-[Валидация: distance >= 0.3m?]
-    ├─ Нет → игнорировать
-    └─ Да → продолжить
+Создаётся TrackPoint со ВСЕМИ полями (16 полей)
     ↓
-Обновить MainUiState:
-    - distance += newDistance
-    - coordinates.add(location)
+_trackPointFlow.tryEmit(trackPoint) — ВСЕ точки эмитируются
     ↓
-WalkRepositoryImpl.updateCurrentWalk()
+WalkTrackingService.collect → saveTrackPoint в БД
     ↓
-WalkDao.insert() → Table: walks (upsert)
+WalkDao.insertTrackPoint() → Table: track_points
+    ↓
+Обновление уведомления с GPS-статусом
 ```
+
+**Классификация точек (PointQualityClassifier):**
+- accuracy > 100 м → LOW_ACCURACY (не используется для дистанции)
+- расстояние < 0.3 м → SMALL_STEP (не используется для дистанции)
+- фикс > 30 с назад → STALE (не используется для дистанции)
+- mock-локация → MOCK (используется для дистанции)
+- Все точки сохраняются в БД — никакие не отбрасываются
 
 ### 3. Остановка отслеживания
 
@@ -120,32 +125,28 @@ User нажимает "Остановить"
     ↓
 MainViewModel.toggleTracking()
     ↓
-TrackingController.stopTracking()
+MainViewModel.stopTracking()
     ↓
-StopWalkUseCase.execute()
+cancel timerJob, staleCheckJob, locationJob
     ↓
-WalkRepositoryImpl.stopWalk()
+stopTrackingService() → Intent ACTION_STOP
     ↓
-[Получить CurrentWalk из таблицы walks]
+WalkTrackingService.stopTracking():
+    1. locationTracker.removeLocationUpdates()
+    2. trackingJob.join() — flush всех оставшихся точек
+    3. repository.updateMaxSpeed()
+    4. repository.finishWalk() — сервис владеет финализацией
+    5. stopForeground + stopSelf()
     ↓
-[Создать Walk с endTime, duration]
-    ↓
-AllWalkDao.insert() → Table: all_walks
-    ↓
-[Проверка: walks.count >= 10?]
-    ├─ Да → AllWalkDao.deleteOldestWalk()
-    └─ Нет → ничего не делать
-    ↓
-WalkDao.deleteAll() → очистить таблицу walks
-    ↓
-MainViewModel.stopService()
-    ↓
-WalkTrackingService.stop()
-    ↓
-Удаление из Foreground режима
+MainViewModel обновляет UI (isTracking = false)
     ↓
 Навигация на Journal Screen
 ```
+
+**Ключевое изменение v2:**
+- Сервис — единственный владелец финализации
+- MainViewModel НЕ вызывает finishWalk (гонка устранена)
+- Flush (join trackingJob) перед остановкой гарантирует сохранение всех точек
 
 ### 4. Отображение журнала прогулок
 
@@ -158,11 +159,9 @@ GetWalksUseCase.execute()
     ↓
 WalkRepositoryImpl.getWalks()
     ↓
-AllWalkDao.getAllWalksSorted()
+WalkDao.getAllWalks() → Flow<List<WalkEntity>>
     ↓
-Flow<List<AllWalkEntity>>
-    ↓
-Converters → List<Walk> (Domain)
+Converters.toDomain() → List<Walk>
     ↓
 JournalUiState(walks = domainWalks)
     ↓
@@ -180,11 +179,9 @@ WalkDetailViewModel.onInit(walkId)
     ↓
 GetWalkByIdUseCase.execute(walkId)
     ↓
-AllWalkDao.getWalkById(walkId)
+WalkDao.getWalkById(walkId) → WalkEntity
     ↓
-AllWalkEntity → Walk (Domain)
-    ↓
-WalkDetailUiState(walk = domainWalk)
+Converters.toDomain() → Walk
     ↓
 [Расчет: avgSpeed = distance / duration]
     ↓
@@ -200,45 +197,42 @@ WalkTrackingService продолжает работу
     ↓
 LocationTracker получает GPS updates
     ↓
-Filtering (accuracy, distance)
+PointQualityClassifier.classify() — разметка качества
     ↓
-WalkRepositoryImpl.updateCurrentWalk()
+WalkRepositoryImpl.saveTrackPoint() — все точки в БД
     ↓
-WalkDao.insert() → Table: walks
-    ↓
-Уведомление обновляется (distance, duration)
+Уведомление обновляется (GPS-статус, точность)
     ↓
 [Приложение снова открыто]
     ↓
-MainViewModel подписывается на observeCurrentWalk()
+MainViewModel подписывается на locationTracker.locationFlow
     ↓
-Flow обновляет MainUiState
-    ↓
-UI показывает актуальную статистику
+UI обновляется из сырых данных локации
 ```
 
 ## Взаимодействие компонентов
 
-### MainViewModel ↔ TrackingController
+### MainViewModel ↔ WalkTrackingService
 
 ```
-┌─────────────────┐           ┌──────────────────┐
-│  MainViewModel  │           │ TrackingController│
-│                 │           │                  │
-│ - Service Life- │           │ - Business Logic │
-│   cycle Mgmt    │◄─────────►│                  │
-│ - Timer Update  │  Calls    │ - toggleTracking │
-│ - Location Sub  │           │ - startTracking  │
-│ - UI State      │           │ - stopTracking   │
-│                 │           │ - processLocation│
-└─────────────────┘           │ - updateDuration │
-                              └──────────────────┘
+┌─────────────────┐           ┌──────────────────────┐
+│  MainViewModel  │           │ WalkTrackingService  │
+│                 │           │                      │
+│ - Service Life- │           │ - Collect trackPoint │
+│   cycle Mgmt    │──────────►│ - Save all points    │
+│ - Timer Update  │  Intent   │ - Finalize walk      │
+│ - Location Sub  │           │ - Update notification│
+│ - GPS Status    │           │                      │
+│                 │           │                      │
+│  ◄──────────────│  Intent   │                      │
+│ - Stop service  │           │                      │
+└─────────────────┘           └──────────────────────┘
 ```
 
 **Назначение разделения:**
-- MainViewModel: Android-специфичные задачи (service, timer, lifecycle)
-- TrackingController: чистая бизнес-логика (расче��ы, преобразования)
-- TrackingController легко тестируется (24 unit теста)
+- MainViewModel: Android-специфичные задачи (service, timer, lifecycle, UI)
+- WalkTrackingService: чистый трекинг (сохранение точек, финализация)
+- Устранена гонка финализации — сервис единственный владелец
 
 ### Repository ↔ Database
 
@@ -248,9 +242,10 @@ UI показывает актуальную статистику
 │                     │         │                  │
 │ - startWalk()       │────────►│ - WalkDao        │
 │ - stopWalk()        │         │   (table: walks) │
-│ - getWalks()        │────────►│ - AllWalkDao     │
-│ - getCurrentWalk()  │────────►│   (table:        │
-│ - observeCurrent()  │         │    all_walks)    │
+│ - getWalks()        │────────►│ - TrackPoint     │
+│ - getCurrentWalk()  │────────►│   (table:         │
+│ - saveTrackPoint()  │────────►│    track_points) │
+│ - finishWalk()      │         │                  │
 └─────────────────────┘         └──────────────────┘
 ```
 
@@ -269,7 +264,9 @@ HiltAppComponent (создается автоматически)
     │
     ├─► @Inject JournalViewModel → Journal Screen
     │
-    └─► @Inject WalkDetailViewModel → Detail Screen
+    ├─► @Inject WalkDetailViewModel → Detail Screen
+    │
+    └─► @Provides LocationTracker → Service, VM
 ```
 
 ## Жизненные циклы
@@ -283,30 +280,36 @@ HiltAppComponent (создается автоматически)
          │ User нажимает "Начать"
          ↓
     ┌─────────┐
-    │ START   │ ← Создается CurrentWalk
+    │ START   │ ← Создается WalkEntity (isCompleted=0)
     └────┬────┘
          │ Service запущен, GPS активен
          ↓
     ┌─────────────┐
-    │ TRACKING    │ ← Запись координат, обновление статистики
+    │ TRACKING    │ ← Запись точек, обновление статистики
+    │             │ ← Все точки с разметкой качества
     └────┬────────┘
          │ User нажимает "Остановить"
          ↓
     ┌─────────┐
-    │ STOPPED │ ← Walk сохранен в all_walks
+    │ STOPPED │ ← WalkEntity (isCompleted=1) + flush точек
     └─────────┘
 ```
 
 ### Жизненный цикл данных
 
 ```
-CurrentWalk (table: walks)
-    ↓ [активная прогулка, быстрые обновления]
-    ↓ [при stopWalk()]
-AllWalk (table: all_walks)
+WalkEntity (table: walks)
+    ↓ [активная прогулка, isCompleted=0]
+    ↓ [при stopTracking → finishWalk]
+WalkEntity (table: walks, isCompleted=1)
     ↓ [история, чтение для UI]
     ↓ [при достижении 10 записей]
-Oldest Walk deleted
+Oldest Walk deleted (deleteOldestWalks)
+
+TrackPointEntity (table: track_points)
+    ↓ [все точки, 16 полей]
+    ↓ [разметка качества, reasons bitmask]
+    ↓ [usedForDistance — участвует в расчёте]
 ```
 
 ## Обработка ошибок
@@ -317,12 +320,19 @@ Oldest Walk deleted
 GPS недоступен
     ↓
 [Проверка: permissions granted?]
-    ├─ Нет → Показать сообщение об ошибке
+    ├─ Нет → NO_PERMISSION
     └─ Да → Проверить location services
               ↓
          [GPS включен?]
-              ├─ Нет → Запросить разрешение на Location
-              └─ Да → Ожидание первого update
+              ├─ Нет → GPS_OFF
+              └─ Да → Ожидание первого update → SEARCHING
+              ↓
+         [accuracy > 100м?]
+              ├─ Да → WEAK_SIGNAL
+              └─ Нет → ACTIVE
+              ↓
+         [fix > 30с назад?]
+              └─ Да → STALE
 ```
 
 ### Ошибки Базы Данных
@@ -376,8 +386,8 @@ Navigation to detail/{walkId}
 ### Текущие ограничения
 
 - Максимум 10 прогулок в истории
-- Максимум 10,000 координат на прогулку
 - Максимум 1 активная прогулка
+- Все GPS-точки сохраняются (без лимита на количество)
 
 ### Возможности расширения
 

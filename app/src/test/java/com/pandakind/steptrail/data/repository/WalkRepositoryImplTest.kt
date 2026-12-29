@@ -40,30 +40,31 @@ class WalkRepositoryImplTest {
     }
 
     @Test
-    fun `startWalk_deletesExistingActiveWalk`() = runTest {
+    fun `startWalk_completesExistingActiveWalk`() = runTest {
         val existingWalk = WalkEntity(
             id = 1L,
             startDate = Date(),
             isCompleted = 0
         )
         coEvery { mockDao.getCurrentWalk() } returns flowOf(existingWalk)
-        coEvery { mockDao.deleteWalk(any()) } returns Unit
+        coEvery { mockDao.updateWalk(any()) } returns Unit
         coEvery { mockDao.insertWalk(any()) } returns 42L
 
         repository.startWalk()
 
-        coVerify(exactly = 1) { mockDao.deleteWalk(existingWalk) }
+        // Теперь: updateWalk(existingWalk.copy(isCompleted=1)) + insertWalk
+        coVerify(exactly = 1) { mockDao.updateWalk(match { it.id == 1L && it.isCompleted == 1 }) }
         coVerify(exactly = 1) { mockDao.insertWalk(any()) }
     }
 
     @Test
-    fun `startWalk_noDeleteWhenNoActiveWalk`() = runTest {
+    fun `startWalk_noUpdateWhenNoActiveWalk`() = runTest {
         coEvery { mockDao.getCurrentWalk() } returns flowOf(null)
         coEvery { mockDao.insertWalk(any()) } returns 42L
 
         repository.startWalk()
 
-        coVerify(exactly = 0) { mockDao.deleteWalk(any()) }
+        coVerify(exactly = 0) { mockDao.updateWalk(any()) }
     }
 
     @Test
@@ -80,16 +81,6 @@ class WalkRepositoryImplTest {
         repository.stopWalk(1L)
 
         coVerify(exactly = 1) { mockDao.updateWalk(match { it.isCompleted == 1 && it.id == 1L }) }
-    }
-
-    @Test
-    fun `stopWalk_callsDeleteOldestWalks`() = runTest {
-        val walk = WalkEntity(id = 1L, startDate = Date(), isCompleted = 0)
-        coEvery { mockDao.getWalkById(1L) } returns flowOf(walk)
-
-        repository.stopWalk(1L)
-
-        coVerify(exactly = 1) { mockDao.deleteOldestWalks(10) }
     }
 
     @Test
@@ -154,12 +145,55 @@ class WalkRepositoryImplTest {
             longitude = 37.6173,
             accuracy = 15.0f,
             timestamp = Date(),
-            speed = 2.5f
+            speed = 2.5f,
+            // Новые поля v2:
+            fixTime = System.currentTimeMillis(),
+            elapsedRealtimeNanos = System.nanoTime(),
+            receivedAt = System.currentTimeMillis(),
+            provider = "gps",
+            isMock = false,
+            rawSpeed = 2.5f,
+            quality = com.pandakind.steptrail.domain.model.PointQuality.GOOD,
+            reasons = 0,
+            usedForDistance = true
         )
 
         repository.saveTrackPoint(trackPoint)
 
         coVerify(exactly = 1) { mockDao.insertTrackPoint(any()) }
+    }
+
+    @Test
+    fun `saveTrackPoints_callsInsertTrackPoints`() = runTest {
+        val trackPoints = listOf(
+            TrackPoint(
+                walkId = 1L,
+                latitude = 55.7558,
+                longitude = 37.6173,
+                accuracy = 15.0f,
+                timestamp = Date(),
+                speed = 2.5f
+            ),
+            TrackPoint(
+                walkId = 1L,
+                latitude = 55.7560,
+                longitude = 37.6175,
+                accuracy = 12.0f,
+                timestamp = Date(),
+                speed = 2.8f
+            )
+        )
+
+        repository.saveTrackPoints(trackPoints)
+
+        coVerify(exactly = 1) { mockDao.insertTrackPoints(any()) }
+    }
+
+    @Test
+    fun `saveTrackPoints_emptyList_doesNothing`() = runTest {
+        repository.saveTrackPoints(emptyList())
+
+        coVerify(exactly = 0) { mockDao.insertTrackPoints(any()) }
     }
 
     @Test

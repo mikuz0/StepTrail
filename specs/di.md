@@ -36,18 +36,26 @@ Hilt модули — это классы, которые определяют, 
 private val dispatcher: CoroutineDispatcher
 ```
 
-#### DatabaseModule
+#### AppModule
 
-**Назначение:** предоставляет экземпляр Room Database.
+**Назначение:** предоставляет все основные зависимости приложения.
 
 **Компоненты:**
 - **StepTrailDatabase** — singleton экземпляр базы данных
   - Создается через Room.databaseBuilder()
   - Использует Application context
   - Имя базы: steptrail_database
-  - Версия: 1
+  - Версия: 2
 
-**Жизненный цикл:**
+- **WalkDao** — DAO для работы с таблицами walks и track_points
+
+- **WalkRepository** — реализация WalkRepositoryImpl
+
+- **Use Cases** — StartWalkUseCase, StopWalkUseCase, GetWalksUseCase, GetWalkByIdUseCase, ObserveCurrentWalkUseCase
+
+- **LocationTracker** — обёртка над FusedLocationProviderClient
+
+**Жизненный цикл базы данных:**
 - Создается один раз при запуске приложения
 - Живет на протяжении всего жизненного цикла приложения
 - Предоставляется всем компонентам, которым нужна работа с БД
@@ -59,10 +67,10 @@ private val dispatcher: CoroutineDispatcher
 ViewModels получают зависимости через конструктор:
 
 **MainViewModel:**
-- TrackingController (бизнес-логика)
+- StartWalkUseCase (сценарий запуска)
 - WalkRepository (интерфейс для работы с данными)
-- StartWalkUseCase, StopWalkUseCase (сценарии)
-- @IoDispatcher (для корутин)
+- LocationTracker (для подписки на GPS)
+- @ApplicationContext (контекст приложения)
 
 **JournalViewModel:**
 - GetWalksUseCase (получение списка прогулок)
@@ -76,25 +84,30 @@ ViewModels получают зависимости через конструкт
 
 **WalkRepositoryImpl:**
 - WalkDao (интерфейс для работы с БД)
-- AllWalkDao (интерфейс для истории)
 - CoroutineDispatcher (для асинхронных операций)
 
-**DateConverters:**
-- Не требуют внедрения (статические методы)
+**LocationTracker:**
+- @ApplicationContext (контекст приложения)
+
+**PointQualityClassifier:**
+- Не требует внедрения (object, чистая функция)
 
 ### Для Service Layer
 
 **WalkTrackingService:**
 - Получает зависимости через Hilt Android Service integration
-- Database instance
-- Repository instance
+- WalkRepository (@Inject)
+- LocationTracker (@Inject)
 
 ## Жизненные циклы зависимостей
 
 ### Singleton (на весь жизненный цикл)
 - StepTrailApplication
 - StepTrailDatabase
-- Dispatcher (IO)
+- WalkDao
+- WalkRepositoryImpl
+- Use Cases
+- LocationTracker
 
 ### ViewModel Scoped
 - MainViewModel
@@ -102,8 +115,7 @@ ViewModels получают зависимости через конструкт
 - WalkDetailViewModel
 
 ### Per-Instance
-- WalkRepositoryImpl (создается при необходимости)
-- Use Cases (каждый раз новый экземпляр)
+- WalkTrackingService (создается при каждом запуске)
 
 ## Преимущества такой архитектуры
 

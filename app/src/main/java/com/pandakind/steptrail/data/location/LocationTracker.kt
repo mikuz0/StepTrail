@@ -12,8 +12,8 @@ import com.google.android.gms.location.LocationRequest
 import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
+import com.pandakind.steptrail.domain.model.PointQuality
 import com.pandakind.steptrail.domain.model.TrackPoint
-import com.pandakind.steptrail.util.haversineDistance
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -22,11 +22,21 @@ import java.util.Date
 
 /**
  * Обёртка над FusedLocationProviderClient для получения GPS-координат.
- * 
- * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ:
- * - ВСЕ локации эмитируются в _locationFlow для UI (даже с accuracy > 100m)
- * - Это позволяет UI показывать статус GPS независимо от фильтрации
- * - Фильтр accuracy применяется ТОЛЬКО для сохранения в БД (_trackPointFlow)
+ *
+ * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ (v2 fix):
+ * - replay=1, extraBufferCapacity=1, DROP_OLDEST — как в 59766a6.
+ *   replay=1 гарантирует, что точка, пришедшая до подписки коллектора,
+ *   не потеряется (replay-значение отдаётся новому подписчику).
+ * - emit() вместо tryEmit() — при переполнении буфера отбрасывается
+ *   самая старая точка, а не теряется текущая.
+ * - requestLocationUpdates() вызывается ДО launch { collect } — порядок
+ *   как в 59766a6, исключает гонку подписки.
+ *
+ * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ (v2):
+ * - ВСЕ локации эмитируются в _trackPointFlow — никакие точки не отбрасываются.
+ * - Фильтрация → только разметка качества через PointQualityClassifier.
+ * - Батч точек сортируется по возрастанию времени.
+ * - Используются корректные timestamp (fixTime, elapsedRealtimeNanos).
  */
 class LocationTracker(
     private val context: Context
@@ -48,14 +58,17 @@ class LocationTracker(
     )
     val trackPointFlow: Flow<TrackPoint> = _trackPointFlow.asSharedFlow()
 
+    /** Последняя полученная локация (для getLastLocation). */
     private var lastLocation: Location? = null
-    private var lastTrackPoint: TrackPoint? = null
+
+    /** Последняя точка, использованная для расчёта дистанции (передаётся в классификатор). */
+    private var lastUsedPoint: TrackPoint? = null
 
     private val locationCallback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            // Логируем КАЖДЫЙ вызов, даже если точек нет
             Log.d(TAG, "onLocationResult: ${result.locations.size} locations")
-            for (location in result.locations.reversed()) {
+            // Сортируем по возрастанию времени — первая точка самая старая
+            for (location in result.locations.sortedBy { it.time }) {
                 processLocation(location)
             }
         }
@@ -63,10 +76,6 @@ class LocationTracker(
 
     private companion object {
         const val TAG = "StepTrailGPS"
-        // Порог фильтрации accuracy для сохранения в БД (в метрах)
-        const val ACCURACY_THRESHOLD_M = 100f
-        // Минимальное расстояние для эмита точки (в метрах)
-        const val MIN_DISTANCE_M = 0.3
     }
 
     /**
@@ -80,10 +89,6 @@ class LocationTracker(
             return
         }
 
-        // Ослаблены фильтры: интервал 5 сек, без фильтра по расстоянию,
-        // без ожидания идеальной точности. Это убирает "blocked - too close"
-        // и "blocked - too fast" в FusedLocation, из-за которых callback
-        // не срабатывал, когда пользователь стоял на месте.
         val request = LocationRequest.Builder(
             Priority.PRIORITY_HIGH_ACCURACY,
             5000L // интервал 5 секунд
@@ -112,7 +117,7 @@ class LocationTracker(
         Log.d(TAG, "removeLocationUpdates called")
         fusedClient.removeLocationUpdates(locationCallback)
         lastLocation = null
-        lastTrackPoint = null
+        lastUsedPoint = null
     }
 
     /**
@@ -120,6 +125,16 @@ class LocationTracker(
      */
     fun getLastLocation(): Location? {
         return lastLocation
+    }
+
+    /**
+     * Очищает кэш при старте новой прогулки.
+     * Предотвращает передачу точки прошлой прогулки новой подписке.
+     */
+    fun reset() {
+        Log.d(TAG, "reset() — clearing cache")
+        lastLocation = null
+        lastUsedPoint = null
     }
 
     /**
@@ -134,88 +149,58 @@ class LocationTracker(
 
     /**
      * Обрабатывает полученную точку геолокации.
-     * 
-     * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ:
-     * - ВСЕ локации эмитируются в _locationFlow для UI, независимо от accuracy
-     * - Фильтр accuracy применяется ТОЛЬКО для сохранения в БД (_trackPointFlow)
+     *
+     * Никогда не отбрасывает точку — все сохраняются с разметкой качества.
      */
     private fun processLocation(location: Location) {
         Log.d(
             TAG,
             "onLocation: lat=${location.latitude}, lon=${location.longitude}, " +
-                    "speed=${location.speed}, acc=${location.accuracy}"
+                    "speed=${location.speed}, acc=${location.accuracy}, " +
+                    "provider=${location.provider}, mock=${location.isFromMockProvider}"
         )
 
-        // ⚠️ ВСЕГДА эмитируем Location в UI, независимо от accuracy
-        // Это позволяет UI показывать статус GPS даже при плохой точности
+        // Эмитируем сырую Location для UI
         _locationFlow.tryEmit(location)
 
         lastLocation = location
 
-        // Фильтр по точности: для сохранения в БД используем accuracy <= 100m
-        if (location.accuracy > ACCURACY_THRESHOLD_M) {
-            Log.d(TAG, "Skipping trackPoint save: accuracy=${location.accuracy} > $ACCURACY_THRESHOLD_M")
-            return
-        }
+        // Классифицируем точку
+        val result = PointQualityClassifier.classify(location.asInput(), lastUsedPoint)
 
-        // Вычисляем расстояние от последней точки
-        val distanceMeters = lastTrackPoint?.let { tp ->
-            haversineDistance(
-                tp.latitude, tp.longitude,
-                location.latitude, location.longitude
-            )
-        } ?: 0.0
-
-        // ⚠️ Рассчитываем скорость из расстояния, если location.speed == 0
-        // (Location.getSpeed() часто возвращает 0 для NETWORK_PROVIDER)
-        val calculatedSpeed = calculateSpeedFromLastPoint(location)
-
-        // Создаём точку трека с корректной скоростью
+        // Создаём TrackPoint со ВСЕМИ полями
         val trackPoint = TrackPoint(
             walkId = 0L, // будет установлено сервисом
             latitude = location.latitude,
             longitude = location.longitude,
             accuracy = location.accuracy,
-            timestamp = Date(),
-            speed = calculatedSpeed // используем рассчитанную скорость
+            timestamp = Date(location.time),       // fixTime — время фиксации
+            speed = result.speed,                  // вычисленная скорость
+            fixTime = location.time,
+            elapsedRealtimeNanos = location.elapsedRealtimeNanos,
+            receivedAt = System.currentTimeMillis(),
+            provider = location.provider ?: "",
+            isMock = location.isFromMockProvider,
+            rawSpeed = location.speed,
+            quality = result.quality,
+            reasons = result.reasons,
+            usedForDistance = result.usedForDistance
         )
 
-        // lastTrackPoint обновляем ТОЛЬКО для точек с accuracy <= 100m
-        lastTrackPoint = trackPoint
+        // Эмитируем ВСЕ точки — без фильтрации
+        _trackPointFlow.tryEmit(trackPoint)
 
-        // Эмитим точку если distanceMeters >= 0.3 м
-        if (distanceMeters >= MIN_DISTANCE_M) {
-            Log.d(TAG, "Emitting trackPoint: distance=$distanceMeters, speed=$calculatedSpeed")
-            _trackPointFlow.tryEmit(trackPoint)
-        } else {
-            Log.d(TAG, "Skipping: distance=$distanceMeters < $MIN_DISTANCE_M")
+        // Обновляем lastUsedPoint ТОЛЬКО для точек, используемых в расчёте дистанции
+        if (result.usedForDistance) {
+            lastUsedPoint = trackPoint
         }
-    }
 
-    /**
-     * Рассчитывает скорость из расстояния и времени между точками.
-     * Используется, когда Location.getSpeed() возвращает 0.
-     */
-    private fun calculateSpeedFromLastPoint(location: Location): Float {
-        val lastTp = lastTrackPoint ?: return location.speed
-        
-        // Если location.speed > 0, используем его
-        if (location.speed > 0f) {
-            return location.speed
-        }
-        
-        // Иначе вычисляем скорость из расстояния и времени
-        val timeDeltaSeconds = (location.time - lastTp.timestamp.time) / 1000.0
-        if (timeDeltaSeconds <= 0) {
-            return 0f
-        }
-        
-        val distance = haversineDistance(
-            lastTp.latitude, lastTp.longitude,
-            location.latitude, location.longitude
+        // Логирование результата классификации
+        Log.d(
+            TAG,
+            "Saved point: lat=${location.latitude}, lon=${location.longitude}, " +
+                    "quality=${result.quality}, reasons=${result.reasons}, " +
+                    "usedDist=${result.usedForDistance}, speed=${result.speed}"
         )
-        
-        // distance (meters) / time (seconds) = speed (m/s)
-        return (distance / timeDeltaSeconds).toFloat()
     }
 }

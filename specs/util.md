@@ -21,83 +21,64 @@ Util layer (слой утилит) содержит вспомогательны
 - Возвращает расстояние в метрах
 
 **Параметры:**
-- latitude1, longitude1 — координаты первой точки
-- latitude2, longitude2 — координаты второй точки
+- lat1, lon1 — координаты первой точки
+- lat2, lon2 — координаты второй точки
 
-**Возвращаемое значение:** расстояние в метрах (Float)
+**Возвращаемое значение:** расстояние в метрах (Double)
 
 **Радиус Земли:** 6,371,000 метров (используется стандартный радиус)
 
-**Примеры:**
-- Расстояние между двумя точками в одном парке: ~100-500 метров
-- Расстояние через город: ~5,000-20,000 метров
-- Точность: ±0.5% для коротких расстояний (< 10 км)
-
 #### calculateSpeed()
 
-**Назначение:** рассчитывает среднюю скорость между двумя точками.
+**Назначение:** рассчитывает среднюю скорость на основе расстояния и времени.
 
 **Формула:**
 ```
-speed = distance / time
+speed = distance / duration
 ```
 
 **Параметры:**
-- distance — расстояние между точками (метры)
-- timeDifference — разница во времени (миллисекунды)
+- distanceMeters — расстояние между точками (метры)
+- durationSeconds — длительность в секундах
 
-**Возвращаемое значение:** скорость в метрах в секунду (Float)
+**Возвращаемое значение:** скорость в м/с (Double)
 
 **Обработка краевых случаев:**
-- Если timeDifference = 0 → возвращает 0.0 (чтобы избежать деления на ноль)
-- Если distance < 0 → возвращает 0.0 (невозможная ситуация)
+- Если durationSeconds = 0 → возвращает 0.0 (чтобы избежать деления на ноль)
 
-**Применение:**
-- Отображение текущей скорости на главном экране
-- Расчет средней скорости за всю прогулку
-- Фильтрация аномальных значений (скорость > 200 км/ч игнорируется)
+### 2. Converters (util/Converters.kt)
 
-### 2. Converters
+Функции для преобразования между доменными сущностями и объектами базы данных.
 
-Классы для преобразования между доменными сущностями и объектами базы данных.
+#### TrackPointEntity ↔ TrackPoint
 
-#### Entity ↔ Domain преобразования
+**TrackPointEntity → TrackPoint:**
+- Все 16 полей копируются напрямую
+- quality: String → PointQuality (через PointQualityConverter)
+
+**TrackPoint → TrackPointEntity:**
+- Все 16 полей копируются напрямую
+- quality: PointQuality → String (через PointQualityConverter)
+
+#### WalkEntity → Walk
 
 **WalkEntity → Walk:**
-```
-WalkEntity (из базы)
-    ↓
-Walk (доменная сущность)
-```
+- id → id
+- startDate → startDate
+- durationSeconds → durationSeconds
+- distanceMeters → distanceMeters
+- avgSpeedMps → avgSpeedMps
+- maxSpeedMps → maxSpeedMps
 
-**Поля преобразования:**
-- id → id (прямое копирование)
-- startTime (Long) → startTime (Date преобразование)
-- endTime (Long) → endTime (Date преобразование)
-- distance (Double) → distance (Float, округление)
-- duration (Long) → duration (прямое копирование)
-- coordinates (String/JSON) → coordinates (List<Coordinate>)
+#### Walk → WalkEntity
 
-**Walk → AllWalkEntity:**
-```
-Walk (доменная сущность)
-    ↓
-AllWalkEntity (для базы данных)
-```
-
-**Поля преобразования:**
-- startTime (Date) → startTime (Long timestamp)
-- endTime (Date) → endTime (Long timestamp)
-- distance (Float) → distance (Double, расширение типа)
-- duration (Long) → duration (прямое копирование)
-- coordinates (List<Coordinate>) → coordinates (JSON-строка)
-
-#### Зачем нужно преобразование?
-
-1. **Разделение слоев.** Domain layer не знает о Room Entity'ах.
-2. **Типобезопасность.** Domain использует Float для дистанции, Room работает с Double.
-3. **Удобство.** Domain работает с Date, Room хранит Long (timestamp).
-4. **Сериализация.** List<Coordinate> не может быть сохранен напрямую в SQLite → используется JSON.
+**Walk → WalkEntity:**
+- startDate → startDate
+- durationSeconds → durationSeconds
+- distanceMeters → distanceMeters
+- avgSpeedMps → avgSpeedMps
+- maxSpeedMps → maxSpeedMps
+- isCompleted → 1 (завершённая прогулка)
 
 ### 3. DateConverters
 
@@ -108,30 +89,23 @@ AllWalkEntity (для базы данных)
 **Long → Date:**
 - Хранится в базе как timestamp в миллисекундах
 - Преобразуется в Date для удобства работы в Kotlin
-- Используется для startTime и endTime
+- Используется для startDate и endTime
 
 **Date → Long:**
 - Date преобразуется в timestamp
 - Хранится в SQLite как INTEGER
 - Позволяет использовать SQL-функции сортировки по времени
 
-#### List<Coordinate> → String
+### 4. PointQualityConverter
 
-**Coordinate → JSON:**
-- Каждый Coordinate преобразуется в JSON-объект
-- Список сериализуется в JSON-строку
-- Формат: [{"lat":55.75,"lon":37.62}, ...]
+Конвертер для Room: PointQuality ↔ String.
 
-**JSON → Coordinate:**
-- JSON-строка парсится в список объектов
-- Каждый объект преобразуется в Coordinate
-- Возвращается List<Coordinate>
+**Хранение:** текстовое представление enum (GOOD, LOW_ACCURACY, SMALL_STEP, STALE, DUPLICATE).
 
-**Ограничения:**
-- Максимум 10,000 координат на прогулку
-- Размер JSON-строки ограничен размером поля TEXT в SQLite
+**fromString:** String? → PointQuality (null → GOOD по умолчанию)
+**toString:** PointQuality → String (quality.name)
 
-### 4. FormatDuration
+### 5. FormatDuration
 
 **Назначение:** форматирование длительности в человеко-читаемый вид.
 
@@ -156,7 +130,7 @@ AllWalkEntity (для базы данных)
 - Показ длительности в журнале прогулок
 - Показ длительности в деталях прогулки
 
-### 5. FormatDistance
+### 6. FormatDistance
 
 **Назначение:** форматирование дистанции с автоматическим выбором единиц.
 
@@ -180,7 +154,7 @@ AllWalkEntity (для базы данных)
 - 1000.0 → "1.00 км"
 - 12345.6 → "12.35 км"
 
-### 6. FormatSpeed
+### 7. FormatSpeed
 
 **Назначение:** форматирование скорости в км/ч.
 
@@ -197,18 +171,18 @@ AllWalkEntity (для базы данных)
 
 ## Тестирование
 
-Util layer имеет **33 unit теста**:
+Util layer имеет **35 unit тестов**:
 
 - **LocationUtilsTest** (8 тестов)
   - Тестирование haversineDistance на известных расстояниях
   - Тестирование calculateSpeed с разными временными интервалами
-  - Краевые случаи (нулевое время, отрицательное расстояние)
+  - Краевые случаи (нулевое время)
 
-- **ConvertersTest** (4 теста)
+- **ConvertersTest** (6 тестов)
+  - TrackPointEntity ↔ TrackPoint (прямое преобразование)
   - WalkEntity → Walk (прямое преобразование)
-  - Walk → AllWalkEntity (обратное преобразование)
+  - Walk → WalkEntity (обратное преобразование)
   - Преобразование timestamp ↔ Date
-  - Преобразование List<Coordinate> → JSON
 
 - **DateConvertersTest** (9 тестов)
   - Long → Date и обратно
@@ -221,4 +195,13 @@ Util layer имеет **33 unit теста**:
   - Переход через границы (59 → 60)
   - Большие значения (> 24 часов)
 
-Всего: **33 теста** утилит.
+- **PointQualityClassifierTest** (10 тестов)
+  - GOOD точка (accuracy <= 100м, расстояние >= 0.3м)
+  - LOW_ACCURACY (accuracy > 100м)
+  - SMALL_STEP (расстояние < 0.3м)
+  - STALE (фикс > 30с назад)
+  - MOCK (mock-локация)
+  - Комбинированные причины
+  - usedForDistance для каждого качества
+
+Всего: **35 тестов** утилит + **10 тестов** классификатора = **45 тестов** util-слоя.

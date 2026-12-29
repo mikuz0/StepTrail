@@ -5,6 +5,7 @@ import org.junit.Test
 
 /**
  * Тесты для MainUiState и GpsStatus.
+ * Обновлены для новых полей и расширенного GpsStatus (v1→v2).
  */
 class MainUiStateTest {
 
@@ -19,6 +20,14 @@ class MainUiStateTest {
         assertEquals(0L, state.durationSeconds)
         assertEquals(GpsStatus.NO_PERMISSION, state.gpsStatus)
         assertEquals(0L, state.walkId)
+        assertNull(state.accuracyMeters)
+        assertEquals(0L, state.lastFixAgeSeconds)
+        assertNull(state.provider)
+        assertFalse(state.isMockLocation)
+        assertEquals(0, state.totalPoints)
+        assertEquals(0, state.usedPoints)
+        assertEquals(0, state.filteredPoints)
+        assertTrue(state.filteredByReason.isEmpty())
     }
 
     @Test
@@ -85,17 +94,68 @@ class MainUiStateTest {
 
     @Test
     fun `gpsStatus_hasWeakSignalOption`() {
-        // Проверяем что WEAK_SIGNAL существует и используется
         val state = MainUiState(gpsStatus = GpsStatus.WEAK_SIGNAL)
         assertEquals(GpsStatus.WEAK_SIGNAL, state.gpsStatus)
     }
 
     @Test
     fun `allGpsStatusValues_exist`() {
-        // Проверяем что все значения GpsStatus существуют
-        assertSame(GpsStatus.NO_PERMISSION, GpsStatus.values()[0])
-        assertSame(GpsStatus.SEARCHING, GpsStatus.values()[1])
-        assertSame(GpsStatus.WEAK_SIGNAL, GpsStatus.values()[2])
-        assertSame(GpsStatus.ACTIVE, GpsStatus.values()[3])
+        // Обновлено: 6 значений вместо 4 (добавлены GPS_OFF и STALE)
+        assertEquals(GpsStatus.NO_PERMISSION, GpsStatus.values()[0])
+        assertEquals(GpsStatus.GPS_OFF, GpsStatus.values()[1])
+        assertEquals(GpsStatus.SEARCHING, GpsStatus.values()[2])
+        assertEquals(GpsStatus.WEAK_SIGNAL, GpsStatus.values()[3])
+        assertEquals(GpsStatus.ACTIVE, GpsStatus.values()[4])
+        assertEquals(GpsStatus.STALE, GpsStatus.values()[5])
+        assertEquals(6, GpsStatus.values().size)
+    }
+
+    @Test
+    fun `gpsStatus_gpsOff_exists`() {
+        val state = MainUiState(gpsStatus = GpsStatus.GPS_OFF)
+        assertEquals(GpsStatus.GPS_OFF, state.gpsStatus)
+    }
+
+    @Test
+    fun `gpsStatus_stale_exists`() {
+        val state = MainUiState(gpsStatus = GpsStatus.STALE)
+        assertEquals(GpsStatus.STALE, state.gpsStatus)
+    }
+
+    @Test
+    fun `newFields_defaultValues`() {
+        val state = MainUiState()
+        assertNull(state.accuracyMeters)
+        assertEquals(0L, state.lastFixAgeSeconds)
+        assertNull(state.provider)
+        assertFalse(state.isMockLocation)
+        assertEquals(0, state.totalPoints)
+        assertEquals(0, state.usedPoints)
+        assertEquals(0, state.filteredPoints)
+        assertTrue(state.filteredByReason.isEmpty())
+    }
+
+    @Test
+    fun `newFields_copyUpdates`() {
+        val state = MainUiState().copy(
+            accuracyMeters = 25.0f,
+            lastFixAgeSeconds = 5L,
+            provider = "gps",
+            isMockLocation = false,
+            totalPoints = 100,
+            usedPoints = 80,
+            filteredPoints = 20,
+            filteredByReason = mapOf("LOW_ACCURACY" to 15, "SMALL_STEP" to 5)
+        )
+
+        assertEquals(25.0f, state.accuracyMeters!!)
+        assertEquals(5L, state.lastFixAgeSeconds)
+        assertEquals("gps", state.provider)
+        assertFalse(state.isMockLocation)
+        assertEquals(100, state.totalPoints)
+        assertEquals(80, state.usedPoints)
+        assertEquals(20, state.filteredPoints)
+        assertEquals(15, state.filteredByReason["LOW_ACCURACY"])
+        assertEquals(5, state.filteredByReason["SMALL_STEP"])
     }
 }

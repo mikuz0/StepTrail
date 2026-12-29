@@ -1,7 +1,9 @@
 package com.pandakind.steptrail.util
 
+import com.pandakind.steptrail.data.local.converters.PointQualityConverter
 import com.pandakind.steptrail.data.local.entity.TrackPointEntity
 import com.pandakind.steptrail.data.local.entity.WalkEntity
+import com.pandakind.steptrail.domain.model.PointQuality
 import com.pandakind.steptrail.domain.model.TrackPoint
 import com.pandakind.steptrail.domain.model.Walk
 
@@ -15,7 +17,16 @@ fun TrackPointEntity.toDomain(): TrackPoint {
         longitude = longitude,
         accuracy = accuracy,
         timestamp = timestamp,
-        speed = speed
+        speed = speed,
+        fixTime = fixTime,
+        elapsedRealtimeNanos = elapsedRealtimeNanos,
+        receivedAt = receivedAt,
+        provider = provider,
+        isMock = isMock,
+        rawSpeed = rawSpeed,
+        quality = PointQualityConverter.fromString(quality),
+        reasons = reasons,
+        usedForDistance = usedForDistance
     )
 }
 
@@ -29,7 +40,16 @@ fun TrackPoint.toEntity(): TrackPointEntity {
         longitude = longitude,
         accuracy = accuracy,
         timestamp = timestamp,
-        speed = speed
+        speed = speed,
+        fixTime = fixTime,
+        elapsedRealtimeNanos = elapsedRealtimeNanos,
+        receivedAt = receivedAt,
+        provider = provider,
+        isMock = isMock,
+        rawSpeed = rawSpeed,
+        quality = PointQualityConverter.toString(quality),
+        reasons = reasons,
+        usedForDistance = usedForDistance
     )
 }
 

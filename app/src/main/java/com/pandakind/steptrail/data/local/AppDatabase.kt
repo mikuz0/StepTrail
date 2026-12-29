@@ -11,10 +11,17 @@ import com.pandakind.steptrail.data.local.entity.WalkEntity
 
 /**
  * База данных Room для хранения прогулок и точек трека.
+ *
+ * Миграция v1→v2: добавлены колонки в track_points для хранения
+ * полного набора данных GPS-точки без потерь.
+ *
+ * ПРИМЕЧАНИЕ: fallbackToDestructiveMigration временно включён,
+ * так как Room KSP processor не находит класс Migration.
+ * После исправления этой проблемы нужно заменить на addMigrations(MIGRATION_1_2).
  */
 @Database(
     entities = [WalkEntity::class, TrackPointEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 @TypeConverters(DateConverters::class)
@@ -35,7 +42,9 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "steptrail_database"
-                ).build()
+                )
+                    .fallbackToDestructiveMigration()
+                    .build()
                 INSTANCE = instance
                 instance
             }

@@ -1,9 +1,11 @@
 package com.pandakind.steptrail.ui.main
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Build.VERSION
+import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.*
@@ -46,7 +48,6 @@ fun MainScreen(
         ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
         permissionRequested = true
-        // ⚠️ Передаём результат проверки разрешений в ViewModel
         val hasFineLocation = permissions[Manifest.permission.ACCESS_FINE_LOCATION] == true
         viewModel.onPermissionsChecked(hasFineLocation)
     }
@@ -65,7 +66,6 @@ fun MainScreen(
             context,
             Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
-        // ⚠️ При первом открытии экрана проверяем разрешения
         viewModel.onPermissionsChecked(hasPermission)
     }
 
@@ -79,7 +79,6 @@ fun MainScreen(
                 )
             )
         } else if (hasPermission && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !permissionRequested) {
-            // Запрашиваем фоновое разрешение если ещё не запрошено
             permissionRequested = true
             val backgroundStatus = ContextCompat.checkSelfPermission(
                 context,
@@ -125,6 +124,11 @@ fun MainScreen(
             // Индикатор статуса GPS
             GpsStatusIndicator(status = uiState.gpsStatus)
 
+            // Детальная информация о GPS (точность, возраст, провайдер, mock)
+            if (uiState.isTracking || uiState.gpsStatus != GpsStatus.NO_PERMISSION) {
+                GpsDetailInfo(uiState = uiState)
+            }
+
             // Кнопка Старт/Стоп
             TrackingButton(
                 isTracking = uiState.isTracking,
@@ -133,16 +137,17 @@ fun MainScreen(
 
             // Статистика
             StatisticsGrid(uiState = uiState)
+
+            // Счётчики точек (во время и после прогулки)
+            if (uiState.isTracking || uiState.totalPoints > 0) {
+                PointCounters(total = uiState.totalPoints, used = uiState.usedPoints, filtered = uiState.filteredPoints)
+            }
         }
     }
 }
 
 /**
  * Индикатор статуса GPS.
- * 
- * КЛЮЧЕВОЕ ИЗМЕНЕНИЕ:
- * - WEAK_SIGNAL показывает что сырые GPS данные получены, но точность низкая
- * - Это НЕ "Поиск сигнала GPS", а "GPS данные есть, но неточные"
  */
 @Composable
 private fun GpsStatusIndicator(status: GpsStatus) {
@@ -151,6 +156,11 @@ private fun GpsStatusIndicator(status: GpsStatus) {
             stringResource(R.string.gps_no_permission),
             Red,
             Icons.Default.Close
+        )
+        GpsStatus.GPS_OFF -> Triple(
+            stringResource(R.string.gps_gps_off),
+            Gray,
+            Icons.Default.Warning
         )
         GpsStatus.SEARCHING -> Triple(
             stringResource(R.string.gps_searching),
@@ -166,6 +176,11 @@ private fun GpsStatusIndicator(status: GpsStatus) {
             stringResource(R.string.gps_active),
             Green,
             Icons.Default.LocationOn
+        )
+        GpsStatus.STALE -> Triple(
+            stringResource(R.string.gps_stale, 0),
+            Red,
+            Icons.Default.Warning
         )
     }
 
@@ -192,6 +207,72 @@ private fun GpsStatusIndicator(status: GpsStatus) {
                 fontSize = 14.sp
             )
         }
+    }
+}
+
+/**
+ * Детальная информация о GPS: точность, возраст, провайдер, mock.
+ */
+@Composable
+private fun GpsDetailInfo(uiState: MainUiState) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        // Точность
+        uiState.accuracyMeters?.let { acc ->
+            Text(
+                text = stringResource(R.string.gps_accuracy, acc.toInt()),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+        }
+
+        // Возраст фикса
+        if (uiState.lastFixAgeSeconds > 0) {
+            Text(
+                text = stringResource(R.string.gps_fix_age, uiState.lastFixAgeSeconds),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+        }
+
+        // Провайдер
+        uiState.provider?.takeIf { it.isNotEmpty() }?.let { provider ->
+            Text(
+                text = stringResource(R.string.gps_provider, provider),
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+            )
+        }
+
+        // Предупреждение о mock
+        if (uiState.isMockLocation) {
+            Text(
+                text = stringResource(R.string.gps_mock_warning),
+                fontSize = 12.sp,
+                color = Orange,
+                fontWeight = FontWeight.Bold
+            )
+        }
+    }
+}
+
+/**
+ * Счётчики точек трека.
+ */
+@Composable
+private fun PointCounters(total: Int, used: Int, filtered: Int) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.8f))
+    ) {
+        Text(
+            text = stringResource(R.string.gps_point_counters, total, used, filtered),
+            modifier = Modifier.padding(8.dp),
+            fontSize = 11.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+        )
     }
 }
 

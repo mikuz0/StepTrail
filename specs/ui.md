@@ -42,6 +42,13 @@ Main Screen → (кнопка) → Journal Screen → (клик на прогу�
 - Текущая скорость
 - Кнопка "Остановить"
 - Индикатор фоновой службы (уведомление)
+- Индикатор статуса GPS (NO_PERMISSION, GPS_OFF, SEARCHING, WEAK_SIGNAL, ACTIVE, STALE)
+- Точность GPS (accuracyMeters)
+- Возраст последнего фикса (lastFixAgeSeconds)
+- Источник геолокации (provider)
+- Флаг mock-локации (isMockLocation)
+- Счётчики точек: всего / использовано / отфильтровано
+- Разбивка отфильтрованных точек по причинам
 
 #### Состояние Error (Ошибка)
 - Сообщение об ошибке
@@ -53,6 +60,7 @@ Main Screen → (кнопка) → Journal Screen → (клик на прогу�
 - **Stat Card** — карточка с текущей статистикой (дистанция, время, скорость)
 - **Tracking Controls** — кнопки управления отслеживанием
 - **Error Display** — отображение ошибок
+- **GPS Status Indicator** — визуальный индикатор статуса GPS
 
 ### 2. Journal Screen (Журнал прогулок)
 
@@ -83,6 +91,7 @@ Main Screen → (кнопка) → Journal Screen → (клик на прогу�
 - Общая дистанция
 - Общая длительность
 - Средняя скорость (рассчитывается как distance / duration)
+- Максимальная скорость
 - Количество записанных GPS-точек
 
 **UI-элементы:**
@@ -99,14 +108,33 @@ Main Screen → (кнопка) → Journal Screen → (клик на прогу�
 **Состояние (MainUiState):**
 ```kotlin
 data class MainUiState(
-    val walk: Walk?,           // Текущая активная прогулка
-    val distance: Double,      // Текущая дистанция
-    val duration: Long,        // Текущая длительность в мс
-    val isTracking: Boolean,   // Статус отслеживания
-    val error: String?,        // Сообщение об ошибке
-    val lastDistance: Double   // Дистанция последней завершенной прогулки
+    val isTracking: Boolean = false,
+    val currentSpeedKmh: Double = 0.0,
+    val avgSpeedKmh: Double = 0.0,
+    val distanceKm: Double = 0.0,
+    val durationSeconds: Long = 0,
+    val gpsStatus: GpsStatus = GpsStatus.NO_PERMISSION,
+    val walkId: Long = 0L,
+    // Информация о GPS:
+    val accuracyMeters: Float? = null,
+    val lastFixAgeSeconds: Long = 0,
+    val provider: String? = null,
+    val isMockLocation: Boolean = false,
+    // Статистика точек:
+    val totalPoints: Int = 0,
+    val usedPoints: Int = 0,
+    val filteredPoints: Int = 0,
+    val filteredByReason: Map<String, Int> = emptyMap()
 )
 ```
+
+**GpsStatus enum:**
+- **NO_PERMISSION** — разрешение не дано
+- **GPS_OFF** — геолокация выключена в системе
+- **SEARCHING** — разрешение есть, но фиксов ещё не было
+- **WEAK_SIGNAL** — фиксы есть, но accuracy > 100 м
+- **ACTIVE** — свежие фиксы с accuracy <= 100 м
+- **STALE** — последний фикс старше 30 секунд
 
 **Состояния UI:**
 - **Idle** — isTracking = false, показ кнопки старта
@@ -115,13 +143,18 @@ data class MainUiState(
 
 **Обязанности:**
 - Управление жизненным циклом foreground service
-- Запуск и остановка отслеживания через TrackingController
+- Запуск и остановка отслеживания
 - Обновление таймера через coroutine delay
-- Подписка на поток координат GPS
+- Подписка на поток координат GPS (locationFlow)
 - Обновление состояния UI при изменениях
+- Проверка устаревания GPS-фиксов (30 секунд)
 
-**Рефакторинг:**
-Бизнес-логика (toggleTracking, startTracking, stopTracking, processLocationUpdate, updateDuration) была вынесена в отдельный класс **TrackingController** для упрощения тестирования. MainViewModel теперь отвечает только за Android-специфичные задачи.
+**Ключевые изменения (v2):**
+- Убран локальный расчёт дистанции — данные от сервиса/БД
+- Расширенная индикация GPS: GPS_OFF, STALE
+- Таймер устаревания фиксов (30 с)
+- Сброс статуса в SEARCHING при старте прогулки
+- Не вызывает finishWalk — это делает сервис
 
 ### JournalViewModel
 
@@ -158,51 +191,15 @@ data class WalkDetailUiState(
 
 **Обязанности:**
 - Загрузка конкретной прогулки по ID из навигации
-- Расчет средней скорости
+- Расчет средней и максимальной скорости
 - Обработка ошибок (прогулка не найдена и т.д.)
 
-## TrackingController
+## Бизнес-логика отслеживания (v2)
 
-Ключевой класс, инкапсулирующий бизнес-логику отслеживания.
-
-**Назначение:** разделение чистой бизнес-логики и Android-специфичного кода.
-
-**Методы:**
-
-### toggleTracking()
-Переключает статус отслеживания:
-- Если не отслеживается → вызывает startTracking()
-- Если отслеживается → вызывает stopTracking()
-
-### startTracking()
-Начинает новую прогулку:
-- Вызывает StartWalkUseCase
-- Сбрасывает UI-состояние
-- Устанавливает isTracking = true
-
-### stopTracking()
-Останавливает прогулку:
-- Вызывает StopWalkUseCase
-- Сбрасывает дистанцию и координаты
-- Устанавливает isTracking = false
-- Обновляет lastDistance
-
-### processLocationUpdate(location)
-Обрабатывает новую GPS-точку:
-- Рассчитывает расстояние от последней точки через haversine
-- Если расстояние < 0.3м → игнорирует
-- Иначе → обновляет distance и coordinates
-
-### updateDuration()
-Обновляет таймер:
-- Рассчитывает elapsed = now - startTime
-- Обновляет UI-состояние
-
-**Почему это важно:**
-- Чистая бизнес-логика без Android-зависимостей
-- Все методы — suspend functions
-- Легко тестируется (24 unit теста)
-- MainViewModel может быть протестирован через моки
+Бизнес-логика отслеживания распределена между:
+- **WalkTrackingService** — сервис владеет финализацией прогулки, сохранением точек, flush перед остановкой
+- **MainViewModel** — UI-логика, таймеры, подписка на GPS
+- **PointQualityClassifier** — классификация GPS-точек
 
 ## UI Utilities
 
@@ -231,15 +228,18 @@ data class WalkDetailUiState(
 
 ## Тестирование UI
 
-### Unit-тесты (7 тестов)
-- **MainUiStateTest** (4 теста) — проверка логики преобразования данных в UI-состояние
-- **MainViewModelTest** (7 тестов) — проверка взаимодействия ViewModel с TrackingController
+### Unit-тесты (32 теста)
+- **MainUiStateTest** (10 тестов) — проверка логики преобразования данных в UI-состояние
+- **MainViewModelTest** (7 тестов) — проверка взаимодействия ViewModel с сервисом
 - **FormatDurationTest** (12 тестов) — проверка всех вариантов форматирования времени
+- **WalkDetailViewModelTest** (5 тестов) — проверка деталей прогулки
+- **JournalViewModelTest** (1 тест) — проверка журнала прогулок
 
-### Instrumented тесты (25 тестов)
+### Instrumented тесты (40 тестов)
 - **MainScreenTest** (11 тестов) — проверка отображения главного экрана
 - **JournalScreenTest** (7 тестов) — проверка журнала прогулок
 - **WalkDetailScreenTest** (7 тестов) — проверка экрана деталей
+- И другие UI-тесты
 
 ### Fake ViewModel
 Для тестирования UI созданы **Fake ViewModel** классы, которые имитируют поведение реальных ViewModels без зависимости от базы данных и use cases. Это позволяет изолированно тестировать UI-композиции.
@@ -247,10 +247,10 @@ data class WalkDetailUiState(
 ## Дизайн
 
 ### Цветовая схема
-- **Основной зеленый:** #2E7D32
+- **Основной зелёный:** #2E7D32
 - **Графитовый:** #263238
-- **Акцентный зеленый:** #4CAF50
-- **Фон:** светлый / темный (системная тема)
+- **Акцентный зелёный:** #4CAF50
+- **Фон:** светлый / тёмный (системная тема)
 
 ### Типографика
 Используются Material 3 типографические стили:
@@ -261,7 +261,7 @@ data class WalkDetailUiState(
 
 ## Тестирование
 
-Всего **49 тестов** UI-слоя:
-- 23 unit-теста (ViewModel, FormatDuration, UiState)
-- 25 instrumented-тестов (Screen-композиции)
+Всего **72 теста** UI-слоя:
+- 32 unit-теста (ViewModel, FormatDuration, UiState)
+- 40 instrumented-тестов (Screen-композиции)
 - 1 Fake ViewModel класс для изоляции UI

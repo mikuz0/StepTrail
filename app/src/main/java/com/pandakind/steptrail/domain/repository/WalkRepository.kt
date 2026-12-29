@@ -40,6 +40,11 @@ interface WalkRepository {
     suspend fun saveTrackPoint(trackPoint: TrackPoint)
 
     /**
+     * Пакетно сохраняет точки трека.
+     */
+    suspend fun saveTrackPoints(points: List<TrackPoint>)
+
+    /**
      * Наблюдает за списком всех прогулок (новые — первыми).
      */
     fun getWalks(): Flow<List<Walk>>
@@ -53,4 +58,9 @@ interface WalkRepository {
      * Получает прогулку по ID.
      */
     fun getWalkById(id: Long): Flow<Walk?>
+
+    /**
+     * Считает суммарную дистанцию по точкам с usedForDistance=true.
+     */
+    suspend fun calculateDistanceFromPoints(walkId: Long): Double
 }

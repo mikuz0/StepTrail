@@ -16,7 +16,12 @@ Android-приложение для отслеживания прогулок с
   - Средняя скорость (км/ч)
   - Пройденная дистанция (км)
   - Длительность прогулки (чч:мм:сс)
-- Индикатор статуса GPS (нет разрешения / поиск сигнала / активен)
+- Индикатор статуса GPS (NO_PERMISSION / GPS_OFF / SEARCHING / WEAK_SIGNAL / ACTIVE / STALE)
+- Точность GPS (accuracyMeters)
+- Возраст последнего фикса (lastFixAgeSeconds)
+- Источник геолокации (provider)
+- Флаг mock-локации (isMockLocation)
+- Счётчики точек: всего / использовано / отфильтровано
 - Foreground-уведомление во время записи
 
 ### Журнал прогулок
@@ -26,10 +31,12 @@ Android-приложение для отслеживания прогулок с
 - Пустое состояние с подсказкой для нового пользователя
 
 ### Расчёты
-- Дистанция по формуле Haversine между GPS-точками
-- Фильтрация точек: accuracy > 30 м отбрасываются
-- Игнорирование точек с скоростью < 0.3 м/с
+- Дистанция по формуле Haversine между GPS-точками, использованными для расчёта (usedForDistance=true)
+- Порог точности **100 м** — точки с accuracy > 100 м получают разметку LOW_ACCURACY, но сохраняются
+- Расстояние < **0.3 м** — разметка SMALL_STEP, все точки сохраняются
+- Фикс старше **30 с** — разметка STALE, все точки сохраняются
 - Средняя скорость = дистанция / время движения
+- Максимальная скорость обновляется сервисом
 
 ## 🏗 Архитектура
 
@@ -42,13 +49,15 @@ com.pandakind.steptrail
 │   ├── journal/           # Журнал прогулок
 │   └── detail/            # Детали прогулки
 ├── domain/                # Бизнес-логика
-│   ├── model/             # Walk, TrackPoint
+│   ├── model/             # Walk, TrackPoint, PointQuality, PointReason
 │   ├── repository/        # WalkRepository (интерфейс)
 │   └── usecase/           # StartWalk, StopWalk, GetWalks...
 ├── data/                  # Реализации
 │   ├── local/             # Room: Database, DAO, Entities
+│   │   ├── entity/        # WalkEntity, TrackPointEntity
+│   │   └── converters/    # DateConverters, PointQualityConverter
 │   ├── repository/        # WalkRepositoryImpl
-│   └── location/          # LocationTracker (FusedLocation)
+│   └── location/          # LocationTracker, PointQualityClassifier
 ├── service/               # WalkTrackingService (foreground)
 ├── di/                    # Hilt-модули
 └── util/                  # Haversine, форматтеры
@@ -61,7 +70,7 @@ com.pandakind.steptrail
 | UI | Jetpack Compose, Material 3 |
 | Навигация | Navigation Compose |
 | DI | Hilt (KSP) |
-| Хранение | Room Database |
+| Хранение | Room Database (version 2) |
 | Геолокация | FusedLocationProviderClient |
 | Асинхронность | Kotlin Coroutines + Flow |
 | Фоновый трекинг | Foreground Service (location) |
@@ -101,11 +110,11 @@ com.pandakind.steptrail
 | Пакет | Назначение |
 |-------|-----------|
 | `ui/` | Compose-композиции, ViewModels, UI-состояния |
-| `domain/` | Модели, интерфейсы репозиториев, use cases |
-| `data/` | Room, реализация репозитория, LocationTracker |
+| `domain/` | Модели (Walk, TrackPoint, PointQuality), интерфейсы репозиториев, use cases |
+| `data/` | Room, реализация репозитория, LocationTracker, PointQualityClassifier |
 | `service/` | Foreground Service для GPS-трекинга |
 | `di/` | Hilt-модули для DI |
-| `util/` | Утилиты: Haversine, конвертеры |
+| `util/` | Утилиты: Haversine, конвертеры, форматтеры |
 
 ## 🔐 Разрешения
 
@@ -128,16 +137,16 @@ com.pandakind.steptrail
 
 ## 🧪 Тестирование
 
-Проект включает **100 unit-тестов** и **40 instrumented-тестов** (всего 140):
+Проект включает **96 unit-тестов** и **40 instrumented-тестов** (всего 136):
 
 | Слой | Фреймворк | Кол-во тестов |
 |------|-----------|---------------|
-| Util (Haversine, Speed, Converters) | JUnit 4 | 21 |
+| Util (Haversine, Speed, Converters) | JUnit 4 | 35 |
+| PointQualityClassifier | JUnit 4 | 10 |
 | Domain UseCases | JUnit 4 + mockk + turbine | 11 |
-| Data Layer (Repository) | JUnit 4 + mockk + turbine | 16 |
-| Business Logic (TrackingController) | JUnit 4 + mockk | 24 |
-| UI State (MainUiState) | JUnit 4 | 4 |
-| ViewModel (Main, Detail, Journal) | JUnit 4 + mockk | 12 |
+| Data Layer (Repository) | JUnit 4 + mockk + turbine | 17 |
+| UI State (MainUiState) | JUnit 4 | 10 |
+| ViewModel (Main, Detail, Journal) | JUnit 4 + mockk | 13 |
 | Compose UI (Main, Journal, Detail) | UI Testing | 25 |
 | Room DAO (in-memory) | JUnit 4 + Room Testing | 16 |
 
@@ -151,7 +160,7 @@ com.pandakind.steptrail
 ```
 
 ### Покрытие
-- ✅ Чистая бизнес-логика (TrackingController, LocationUtils, Converters)
+- ✅ Чистая бизнес-логика (LocationUtils, Converters, PointQualityClassifier)
 - ✅ Repository с моками DAO
 - ✅ Use Cases (полное покрытие)
 - ✅ ViewModel с моками UseCases
@@ -163,7 +172,7 @@ com.pandakind.steptrail
 ## ⚠️ Известные ограничения
 
 1. **Максимум 10 прогулок** — при превышении самая старая удаляется автоматически
-2. **Расчёт макс. скорости** — в текущей реализации не обновляется во время трекинга
+2. **Расчёт макс. скорости** — обновляется сервисом во время трекинга
 3. **Нет офлайн-режима** — требуется подключение к Google Play Services
 
 ## 📄 Лицензия

@@ -11,10 +11,13 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface WalkDao {
 
+    // --- Прогулки ---
+
     /**
      * Создаёт новую запись о прогулке.
+     * ON CONFLICT IGNORE — не перезаписывает существующую прогулку с тем же ID.
      */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertWalk(walk: WalkEntity): Long
 
     /**
@@ -65,8 +68,14 @@ interface WalkDao {
     /**
      * Сохраняет точку трека.
      */
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertTrackPoint(trackPoint: TrackPointEntity)
+
+    /**
+     * Сохраняет список точек трека (пакетная вставка).
+     */
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertTrackPoints(points: List<TrackPointEntity>)
 
     /**
      * Удаляет все точки трека для данной прогулки.
@@ -79,4 +88,59 @@ interface WalkDao {
      */
     @Query("UPDATE walks SET maxSpeedMps = :maxSpeed WHERE id = :walkId")
     suspend fun setMaxSpeed(walkId: Long, maxSpeed: Double)
+
+    // --- Счётчики и аналитика точек ---
+
+    /**
+     * Возвращает все точки прогулки, упорядоченные по монотонному времени.
+     */
+    @Query("SELECT * FROM track_points WHERE walkId = :walkId ORDER BY elapsedRealtimeNanos ASC")
+    fun getTrackPointsOrdered(walkId: Long): Flow<List<TrackPointEntity>>
+
+    /**
+     * Возвращает точки, используемые для расчёта дистанции, упорядоченные по времени фиксации.
+     */
+    @Query("SELECT * FROM track_points WHERE walkId = :walkId AND usedForDistance = 1 ORDER BY fixTime ASC")
+    fun getTrackPointsForDistance(walkId: Long): Flow<List<TrackPointEntity>>
+
+    /**
+     * Общее количество точек прогулки.
+     */
+    @Query("SELECT COUNT(*) FROM track_points WHERE walkId = :walkId")
+    fun getTrackPointCount(walkId: Long): Flow<Int>
+
+    /**
+     * Количество точек, использованных для расчёта дистанции.
+     */
+    @Query("SELECT COUNT(*) FROM track_points WHERE walkId = :walkId AND usedForDistance = 1")
+    fun getUsedPointCount(walkId: Long): Flow<Int>
+
+    /**
+     * Количество точек, не использованных для расчёта дистанции.
+     */
+    @Query("SELECT COUNT(*) FROM track_points WHERE walkId = :walkId AND usedForDistance = 0")
+    fun getFilteredPointCount(walkId: Long): Flow<Int>
+
+    /**
+     * Счётчик точек по каждому качеству.
+     * Возвращает пары (quality, count).
+     */
+    @Query("SELECT quality, COUNT(*) as count FROM track_points WHERE walkId = :walkId GROUP BY quality")
+    fun getQualityCounts(walkId: Long): Flow<List<QualityCount>>
+
+    /**
+     * Количество точек с указанной причиной (битовая маска).
+     */
+    @Query("SELECT COUNT(*) FROM track_points WHERE walkId = :walkId AND (reasons & :reason) != 0")
+    fun getPointsByReason(walkId: Long, reason: Int): Flow<Int>
 }
+
+/**
+ * Результат запроса счётчиков по качеству.
+ */
+data class QualityCount(
+    @ColumnInfo(name = "quality")
+    val quality: String,
+    @ColumnInfo(name = "count")
+    val count: Int
+)
