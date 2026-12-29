@@ -132,7 +132,8 @@ WalkDao предоставляет методы для взаимодейств�
 **КЛЮЧЕВОЕ ИЗМЕНЕНИЕ (v2):**
 - ВСЕ локации эмитируются в `_trackPointFlow` — никакие точки не отбрасываются.
 - Фильтрация применяется только как разметка качества через `PointQualityClassifier`.
-- SharedFlow с параметрами: `replay=0`, `extraBufferCapacity=64`, `onBufferOverflow=BufferOverflow.SUSPEND`.
+- SharedFlow с параметрами: `replay=1`, `extraBufferCapacity=1`, `onBufferOverflow=BufferOverflow.DROP_OLDEST` (как в 59766a6).
+- `requestLocationUpdates()` вызывается ДО `launch { collect }` — порядок исключает гонку подписки.
 - Батч точек сортируется по возрастанию времени.
 
 **Параметры GPS:**

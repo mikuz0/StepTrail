@@ -52,11 +52,12 @@ Service layer обеспечивает непрерывное GPS-отслежи
 
 **Процесс остановки (КЛЮЧЕВОЕ ИЗМЕНЕНИЕ v2):**
 1. MainViewModel вызывает stopService() с действием ACTION_STOP
-2. removeLocationUpdates() — убирает GPS-обновления
-3. trackingJob.join() — flush: дожидается обработки всех оставшихся точек
-4. finishWalk() — сервис — единственный владелец финализации
-5. stopForeground(STOP_FOREGROUND_REMOVE)
-6. stopSelf()
+2. trackingJob?.cancel() — отмена коллектора (не join! collect бесконечный)
+3. removeLocationUpdates() — убирает GPS-обновления
+4. calculateDistanceFromPoints() — расчёт дистанции из БД
+5. finishWalk() — сервис — единственный владелец финализации
+6. stopForeground(STOP_FOREGROUND_REMOVE)
+7. stopSelf()
 
 **Важно:** Сервис — единственный владелец финализации. Устранена гонка финализации с MainViewModel.
 
@@ -89,8 +90,9 @@ Service layer обеспечивает непрерывное GPS-отслежи
 
 #### ACTION_STOP
 Останавливает отслеживание:
+- Отменяет trackingJob (cancel, не join!)
 - Убирает GPS-обновления
-- Flush (join trackingJob) — все точки записаны
+- Считает дистанцию из БД (calculateDistanceFromPoints)
 - Сохраняет финальные данные (finishWalk)
 - Останавливает сервис
 

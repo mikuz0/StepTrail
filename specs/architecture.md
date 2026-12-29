@@ -132,11 +132,12 @@ cancel timerJob, staleCheckJob, locationJob
 stopTrackingService() → Intent ACTION_STOP
     ↓
 WalkTrackingService.stopTracking():
-    1. locationTracker.removeLocationUpdates()
-    2. trackingJob.join() — flush всех оставшихся точек
+    1. trackingJob?.cancel() — отмена коллектора (не join!)
+    2. locationTracker.removeLocationUpdates()
     3. repository.updateMaxSpeed()
-    4. repository.finishWalk() — сервис владеет финализацией
-    5. stopForeground + stopSelf()
+    4. repository.calculateDistanceFromPoints() — дистанция из БД
+    5. repository.finishWalk() — сервис владеет финализацией
+    6. stopForeground + stopSelf()
     ↓
 MainViewModel обновляет UI (isTracking = false)
     ↓
@@ -146,7 +147,7 @@ MainViewModel обновляет UI (isTracking = false)
 **Ключевое изменение v2:**
 - Сервис — единственный владелец финализации
 - MainViewModel НЕ вызывает finishWalk (гонка устранена)
-- Flush (join trackingJob) перед остановкой гарантирует сохранение всех точек
+- Cancel trackingJob вместо join() — collect бесконечный, join() вызывал вечный deadlock
 
 ### 4. Отображение журнала прогулок
 
